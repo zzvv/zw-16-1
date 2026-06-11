@@ -357,6 +357,9 @@ class CycleCountItemOut(BaseModel):
     actual_qty: int
     diff_qty: int
     check_count: int
+    final_record_id: Optional[int] = None
+    adjust_direction: Optional[str] = None
+    adjust_order_no: Optional[str] = None
     status: str
     last_check_at: Optional[datetime] = None
     remark: Optional[str] = None
@@ -406,9 +409,21 @@ class CycleCountDiffConfirm(BaseModel):
     item_ids: List[int]
     remark: Optional[str] = None
 
-class CycleCountAdjustItem(BaseModel):
+class FinalRecordSelect(BaseModel):
+    record_id: int
+
+class AdjustResultItem(BaseModel):
     item_id: int
+    adjust_direction: str
+    adjust_order_no: str
     adjust_qty: int
+
+class AdjustResult(BaseModel):
+    message: str
+    adjusted_count: int
+    results: List[AdjustResultItem]
+    surplus_order_no: Optional[str] = None
+    loss_order_no: Optional[str] = None
 
 class ConflictInfo(BaseModel):
     has_conflict: bool

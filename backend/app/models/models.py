@@ -271,13 +271,16 @@ class CycleCountItem(Base):
     actual_qty = Column(Integer, default=0)
     diff_qty = Column(Integer, default=0)
     check_count = Column(Integer, default=0)
+    final_record_id = Column(Integer)
+    adjust_direction = Column(String(20))
+    adjust_order_no = Column(String(50))
     status = Column(Enum(CycleCountItemStatus), default=CycleCountItemStatus.PENDING)
     last_check_at = Column(DateTime)
     remark = Column(Text)
     cycle_count = relationship("CycleCount", back_populates="items")
     location = relationship("WarehouseArea")
     sku = relationship("SKU")
-    records = relationship("CycleCountRecord", back_populates="item", cascade="all, delete-orphan", order_by="CycleCountRecord.id.desc()")
+    records = relationship("CycleCountRecord", back_populates="item", cascade="all, delete-orphan", order_by="CycleCountRecord.id.desc()", foreign_keys="CycleCountRecord.item_id")
 
 class CycleCountRecord(Base):
     __tablename__ = "cycle_count_records"

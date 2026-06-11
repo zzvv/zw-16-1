@@ -8,11 +8,13 @@ from app.models.models import (
     Inventory, WarehouseArea, StockLog,
     InboundOrder, OutboundOrder, InboundItem, OutboundItem,
     CycleCountStatus, CycleCountItemStatus,
+    InboundType, OutboundType,
 )
 from app.schemas.schemas import (
     CycleCountOut, CycleCountCreate,
     CycleCountItemOut, CycleCountRecordInput,
     CycleCountDiffConfirm, ConflictInfo,
+    FinalRecordSelect, AdjustResult, AdjustResultItem,
 )
 from app.routers.auth import get_current_user
 
@@ -24,6 +26,14 @@ def gen_count_no(db: Session) -> str:
         CycleCount.created_at >= now.replace(hour=0, minute=0, second=0)
     ).count()
     return f"PD{now.strftime('%Y%m%d')}{str(count + 1).zfill(4)}"
+
+def gen_order_no(prefix: str, db: Session, model_cls, field) -> str:
+    now = datetime.now()
+    today_start = now.replace(hour=0, minute=0, second=0)
+    count = db.query(model_cls).filter(
+        getattr(model_cls, field) >= today_start
+    ).count()
+    return f"{prefix}{now.strftime('%Y%m%d')}{str(count + 1).zfill(4)}"
 
 def _collect_inventory(db: Session, scope_type: str, scope_value: Optional[str],
                        location_ids: Optional[List[int]], sku_ids: Optional[List[int]]) -> List:
@@ -204,9 +214,9 @@ def record_count(item_id: int, data: CycleCountRecordInput,
         remark=data.remark,
     )
     db.add(record)
+    db.flush()
 
     was_pending = item.status == CycleCountItemStatus.PENDING
-    had_diff = item.diff_qty != 0
 
     item.check_count += 1
     item.actual_qty = data.actual_qty
@@ -214,6 +224,7 @@ def record_count(item_id: int, data: CycleCountRecordInput,
     item.last_check_at = datetime.now()
     item.status = CycleCountItemStatus.CHECKED
     item.remark = data.remark
+    item.final_record_id = record.id
 
     db.flush()
 
@@ -231,7 +242,41 @@ def record_count(item_id: int, data: CycleCountRecordInput,
     cc.diff_items = diff_count
 
     db.commit()
-    return {"message": "盘点记录已保存", "item_id": item.id}
+    return {"message": "盘点记录已保存", "item_id": item.id, "record_id": record.id}
+
+@router.post("/item/{item_id}/select-final")
+def select_final_record(item_id: int, data: FinalRecordSelect,
+                        db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+    item = db.query(CycleCountItem).filter(CycleCountItem.id == item_id).first()
+    if not item:
+        raise HTTPException(status_code=404, detail="盘点明细不存在")
+    cc = db.query(CycleCount).filter(CycleCount.id == item.count_id).first()
+    if cc.status not in (CycleCountStatus.IN_PROGRESS, CycleCountStatus.COMPLETED):
+        raise HTTPException(status_code=400, detail="当前状态无法选择最终记录")
+
+    record = db.query(CycleCountRecord).filter(
+        CycleCountRecord.id == data.record_id,
+        CycleCountRecord.item_id == item_id,
+    ).first()
+    if not record:
+        raise HTTPException(status_code=404, detail="盘点记录不存在")
+
+    item.final_record_id = record.id
+    item.actual_qty = record.actual_qty
+    item.diff_qty = record.actual_qty - item.system_qty
+    item.last_check_at = record.created_at
+    if item.status == CycleCountItemStatus.PENDING:
+        item.status = CycleCountItemStatus.CHECKED
+
+    diff_count = db.query(CycleCountItem).filter(
+        CycleCountItem.count_id == item.count_id,
+        CycleCountItem.diff_qty != 0,
+        CycleCountItem.status != CycleCountItemStatus.PENDING,
+    ).count()
+    cc.diff_items = diff_count
+
+    db.commit()
+    return {"message": "已采纳该记录为最终盘点结果", "item_id": item.id, "record_id": record.id}
 
 @router.post("/{count_id}/confirm-diff")
 def confirm_diffs(count_id: int, data: CycleCountDiffConfirm,
@@ -242,6 +287,7 @@ def confirm_diffs(count_id: int, data: CycleCountDiffConfirm,
     if cc.status != CycleCountStatus.COMPLETED:
         raise HTTPException(status_code=400, detail="只有已完成的盘点可以确认差异")
 
+    confirmed_count = 0
     for item_id in data.item_ids:
         item = db.query(CycleCountItem).filter(
             CycleCountItem.id == item_id,
@@ -253,9 +299,14 @@ def confirm_diffs(count_id: int, data: CycleCountDiffConfirm,
             continue
         if item.status == CycleCountItemStatus.CHECKED:
             item.status = CycleCountItemStatus.DIFF_CONFIRMED
+            if item.diff_qty > 0:
+                item.adjust_direction = "surplus"
+            else:
+                item.adjust_direction = "loss"
+            confirmed_count += 1
 
     db.commit()
-    return {"message": "差异已确认"}
+    return {"message": f"已确认 {confirmed_count} 项差异", "confirmed_count": confirmed_count}
 
 @router.get("/{count_id}/conflict-check", response_model=ConflictInfo)
 def check_conflicts(count_id: int, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
@@ -286,7 +337,7 @@ def check_conflicts(count_id: int, db: Session = Depends(get_db), current_user=D
     has_conflict = (pending_in + pending_out) > 0
     msg = "无并发冲突，可以安全调整"
     if has_conflict:
-        msg = f"检测到并发冲突：待处理入库{pending_in}项，待处理出库{pending_out}项，请谨慎操作"
+        msg = f"检测到并发冲突：待处理入库{pending_in}项，待处理出库{pending_out}项，请谨慎操作或先完成相关出入库单"
 
     return ConflictInfo(
         has_conflict=has_conflict,
@@ -295,7 +346,7 @@ def check_conflicts(count_id: int, db: Session = Depends(get_db), current_user=D
         message=msg,
     )
 
-@router.post("/{count_id}/adjust")
+@router.post("/{count_id}/adjust", response_model=AdjustResult)
 def adjust_inventory(count_id: int, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
     cc = db.query(CycleCount).filter(CycleCount.id == count_id).first()
     if not cc:
@@ -312,38 +363,147 @@ def adjust_inventory(count_id: int, db: Session = Depends(get_db), current_user=
     if not items:
         raise HTTPException(status_code=400, detail="没有需要调整的差异项")
 
-    adjust_count = 0
-    for item in items:
-        inv = db.query(Inventory).filter(
-            Inventory.sku_id == item.sku_id,
-            Inventory.location_id == item.location_id,
-            Inventory.batch_no == item.batch_no,
-        ).first()
-        if not inv:
-            continue
+    surplus_items = [it for it in items if it.diff_qty > 0]
+    loss_items = [it for it in items if it.diff_qty < 0]
 
-        before_qty = inv.quantity
-        inv.quantity = item.actual_qty
-        inv.available_qty = inv.available_qty + item.diff_qty
-        if inv.available_qty < 0:
-            inv.available_qty = 0
+    surplus_order_no = None
+    loss_order_no = None
+    results = []
 
-        log = StockLog(
-            sku_id=item.sku_id,
-            location_id=item.location_id,
-            batch_no=item.batch_no,
-            change_qty=item.diff_qty,
-            before_qty=before_qty,
-            after_qty=item.actual_qty,
-            biz_type="cycle_count_adjust",
-            biz_no=cc.count_no,
+    if surplus_items:
+        surplus_qty_total = sum(it.diff_qty for it in surplus_items)
+        surplus_order = InboundOrder(
+            order_no=gen_order_no("RK", db, InboundOrder, "created_at"),
+            order_type=InboundType.ADJUSTMENT,
+            supplier="盘点盘盈调整",
+            reference_no=cc.count_no,
+            remark=f"周期盘点盘盈调整，来源单号：{cc.count_no}",
+            total_qty=surplus_qty_total,
+            status="completed",
             operator_id=current_user.id,
+            completed_at=datetime.now(),
         )
-        db.add(log)
+        db.add(surplus_order)
+        db.flush()
+        surplus_order_no = surplus_order.order_no
 
-        item.status = CycleCountItemStatus.ADJUSTED
-        adjust_count += 1
+        for item in surplus_items:
+            inv = db.query(Inventory).filter(
+                Inventory.sku_id == item.sku_id,
+                Inventory.location_id == item.location_id,
+                Inventory.batch_no == item.batch_no,
+            ).first()
+            if not inv:
+                continue
 
-    cc.adjusted_items = adjust_count
+            before_qty = inv.quantity
+            inv.quantity += item.diff_qty
+            inv.available_qty += item.diff_qty
+
+            inbound_item = InboundItem(
+                inbound_id=surplus_order.id,
+                sku_id=item.sku_id,
+                location_id=item.location_id,
+                batch_no=item.batch_no,
+                expected_qty=item.diff_qty,
+                actual_qty=item.diff_qty,
+                status="received",
+            )
+            db.add(inbound_item)
+
+            db.add(StockLog(
+                sku_id=item.sku_id,
+                location_id=item.location_id,
+                batch_no=item.batch_no,
+                change_qty=item.diff_qty,
+                before_qty=before_qty,
+                after_qty=inv.quantity,
+                biz_type="cycle_count_surplus",
+                biz_no=surplus_order_no,
+                operator_id=current_user.id,
+            ))
+
+            item.adjust_order_no = surplus_order_no
+            item.status = CycleCountItemStatus.ADJUSTED
+            results.append(AdjustResultItem(
+                item_id=item.id,
+                adjust_direction="surplus",
+                adjust_order_no=surplus_order_no,
+                adjust_qty=item.diff_qty,
+            ))
+
+    if loss_items:
+        loss_qty_total = sum(abs(it.diff_qty) for it in loss_items)
+        loss_order = OutboundOrder(
+            order_no=gen_order_no("CK", db, OutboundOrder, "created_at"),
+            order_type=OutboundType.SCRAP,
+            customer="盘点盘亏调整",
+            reference_no=cc.count_no,
+            remark=f"周期盘点盘亏调整，来源单号：{cc.count_no}",
+            total_qty=loss_qty_total,
+            status="completed",
+            operator_id=current_user.id,
+            completed_at=datetime.now(),
+        )
+        db.add(loss_order)
+        db.flush()
+        loss_order_no = loss_order.order_no
+
+        for item in loss_items:
+            inv = db.query(Inventory).filter(
+                Inventory.sku_id == item.sku_id,
+                Inventory.location_id == item.location_id,
+                Inventory.batch_no == item.batch_no,
+            ).first()
+            if not inv:
+                continue
+
+            before_qty = inv.quantity
+            adjust_qty_abs = abs(item.diff_qty)
+            inv.quantity -= adjust_qty_abs
+            inv.available_qty -= adjust_qty_abs
+            if inv.available_qty < 0:
+                inv.available_qty = 0
+
+            outbound_item = OutboundItem(
+                outbound_id=loss_order.id,
+                sku_id=item.sku_id,
+                location_id=item.location_id,
+                batch_no=item.batch_no,
+                expected_qty=adjust_qty_abs,
+                actual_qty=adjust_qty_abs,
+                status="shipped",
+            )
+            db.add(outbound_item)
+
+            db.add(StockLog(
+                sku_id=item.sku_id,
+                location_id=item.location_id,
+                batch_no=item.batch_no,
+                change_qty=item.diff_qty,
+                before_qty=before_qty,
+                after_qty=inv.quantity,
+                biz_type="cycle_count_loss",
+                biz_no=loss_order_no,
+                operator_id=current_user.id,
+            ))
+
+            item.adjust_order_no = loss_order_no
+            item.status = CycleCountItemStatus.ADJUSTED
+            results.append(AdjustResultItem(
+                item_id=item.id,
+                adjust_direction="loss",
+                adjust_order_no=loss_order_no,
+                adjust_qty=item.diff_qty,
+            ))
+
+    cc.adjusted_items = len(results)
     db.commit()
-    return {"message": f"已完成 {adjust_count} 项库存调整", "adjusted_count": adjust_count}
+
+    return AdjustResult(
+        message=f"已完成 {len(results)} 项库存调整，盘盈入库单：{surplus_order_no or '无'}，盘亏出库单：{loss_order_no or '无'}",
+        adjusted_count=len(results),
+        results=results,
+        surplus_order_no=surplus_order_no,
+        loss_order_no=loss_order_no,
+    )
