@@ -186,6 +186,56 @@ CREATE TABLE IF NOT EXISTS stock_logs (
     FOREIGN KEY (operator_id) REFERENCES users(id)
 );
 
+CREATE TABLE IF NOT EXISTS cycle_counts (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    count_no VARCHAR(50) NOT NULL UNIQUE,
+    count_type VARCHAR(20) DEFAULT 'cycle',
+    scope_type ENUM('zone','location','sku','full') NOT NULL,
+    scope_value VARCHAR(100),
+    status ENUM('draft','in_progress','paused','completed','cancelled') DEFAULT 'draft',
+    total_items INT DEFAULT 0,
+    checked_items INT DEFAULT 0,
+    diff_items INT DEFAULT 0,
+    adjusted_items INT DEFAULT 0,
+    operator_id INT,
+    remark TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    started_at DATETIME,
+    paused_at DATETIME,
+    completed_at DATETIME,
+    FOREIGN KEY (operator_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS cycle_count_items (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    count_id INT NOT NULL,
+    location_id INT NOT NULL,
+    sku_id INT NOT NULL,
+    batch_no VARCHAR(50) NOT NULL,
+    system_qty INT DEFAULT 0,
+    actual_qty INT DEFAULT 0,
+    diff_qty INT DEFAULT 0,
+    check_count INT DEFAULT 0,
+    status ENUM('pending','checked','diff_confirmed','adjusted') DEFAULT 'pending',
+    last_check_at DATETIME,
+    remark TEXT,
+    FOREIGN KEY (count_id) REFERENCES cycle_counts(id),
+    FOREIGN KEY (location_id) REFERENCES warehouse_areas(id),
+    FOREIGN KEY (sku_id) REFERENCES skus(id),
+    UNIQUE KEY uk_count_loc_sku_batch (count_id, location_id, sku_id, batch_no)
+);
+
+CREATE TABLE IF NOT EXISTS cycle_count_records (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    item_id INT NOT NULL,
+    actual_qty INT DEFAULT 0,
+    operator_id INT,
+    remark TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (item_id) REFERENCES cycle_count_items(id),
+    FOREIGN KEY (operator_id) REFERENCES users(id)
+);
+
 -- Initial data
 INSERT INTO users (username, password_hash, real_name, phone, role) VALUES
 ('admin', '$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/X4.VTtYA.qGZvKG6G', '系统管理员', '13800138000', 'admin'),

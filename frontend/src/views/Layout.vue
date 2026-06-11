@@ -13,6 +13,7 @@
         <el-menu-item index="/inbound"><el-icon><Bottom /></el-icon><span>入库管理</span></el-menu-item>
         <el-menu-item index="/outbound"><el-icon><Top /></el-icon><span>出库管理</span></el-menu-item>
         <el-menu-item index="/picking"><el-icon><ShoppingCart /></el-icon><span>波次拣货</span></el-menu-item>
+        <el-menu-item index="/cycle-count"><el-icon><Histogram /></el-icon><span>周期盘点</span></el-menu-item>
         <el-menu-item index="/users" v-if="userStore.isAdmin"><el-icon><UserFilled /></el-icon><span>用户管理</span></el-menu-item>
       </el-menu>
     </el-aside>
@@ -47,7 +48,11 @@ const pageTitle = computed(() => {
     '/inbound': '入库管理',
     '/outbound': '出库管理',
     '/picking': '波次拣货',
+    '/cycle-count': '周期盘点',
     '/users': '用户管理',
+  }
+  if (route.path.startsWith('/cycle-count/')) {
+    return '盘点详情'
   }
   return map[route.path] || 'WMS'
 })

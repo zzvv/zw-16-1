@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.database import engine, Base
-from app.routers import auth, users, warehouse, sku, inbound, outbound, inventory, picking, dashboard
+from app.routers import auth, users, warehouse, sku, inbound, outbound, inventory, picking, dashboard, cycle_count
 
 Base.metadata.create_all(bind=engine)
 
@@ -24,6 +24,7 @@ app.include_router(outbound.router, prefix="/api/outbound", tags=["出库"])
 app.include_router(inventory.router, prefix="/api/inventory", tags=["库存"])
 app.include_router(picking.router, prefix="/api/picking", tags=["拣货"])
 app.include_router(dashboard.router, prefix="/api/dashboard", tags=["看板"])
+app.include_router(cycle_count.router, prefix="/api/cycle-count", tags=["周期盘点"])
 
 @app.get("/")
 def root():

@@ -15,6 +15,8 @@ const routes = [
       { path: 'inbound', component: () => import('../views/Inbound.vue') },
       { path: 'outbound', component: () => import('../views/Outbound.vue') },
       { path: 'picking', component: () => import('../views/Picking.vue') },
+      { path: 'cycle-count', component: () => import('../views/CycleCount.vue') },
+      { path: 'cycle-count/:id', component: () => import('../views/CycleCountDetail.vue') },
       { path: 'users', component: () => import('../views/Users.vue') },
     ]
   }

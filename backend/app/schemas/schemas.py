@@ -333,3 +333,85 @@ class DashboardOut(BaseModel):
     zone_occupancy: List[ZoneOccupancy]
     expiry_warning: List[InventoryOut]
     low_stock: List[InventoryOut]
+
+# Cycle Count
+class CycleCountRecordOut(BaseModel):
+    id: int
+    item_id: int
+    actual_qty: int
+    operator_id: Optional[int] = None
+    remark: Optional[str] = None
+    created_at: datetime
+    operator: Optional[UserOut] = None
+
+    class Config:
+        from_attributes = True
+
+class CycleCountItemOut(BaseModel):
+    id: int
+    count_id: int
+    location_id: int
+    sku_id: int
+    batch_no: str
+    system_qty: int
+    actual_qty: int
+    diff_qty: int
+    check_count: int
+    status: str
+    last_check_at: Optional[datetime] = None
+    remark: Optional[str] = None
+    location: Optional[WarehouseAreaOut] = None
+    sku: Optional[SKUOut] = None
+    records: List[CycleCountRecordOut] = []
+
+    class Config:
+        from_attributes = True
+
+class CycleCountOut(BaseModel):
+    id: int
+    count_no: str
+    count_type: str
+    scope_type: str
+    scope_value: Optional[str] = None
+    status: str
+    total_items: int
+    checked_items: int
+    diff_items: int
+    adjusted_items: int
+    operator_id: Optional[int] = None
+    remark: Optional[str] = None
+    created_at: datetime
+    started_at: Optional[datetime] = None
+    paused_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+    operator: Optional[UserOut] = None
+    items: List[CycleCountItemOut] = []
+
+    class Config:
+        from_attributes = True
+
+class CycleCountCreate(BaseModel):
+    count_type: str = "cycle"
+    scope_type: str
+    scope_value: Optional[str] = None
+    location_ids: Optional[List[int]] = None
+    sku_ids: Optional[List[int]] = None
+    remark: Optional[str] = None
+
+class CycleCountRecordInput(BaseModel):
+    actual_qty: int
+    remark: Optional[str] = None
+
+class CycleCountDiffConfirm(BaseModel):
+    item_ids: List[int]
+    remark: Optional[str] = None
+
+class CycleCountAdjustItem(BaseModel):
+    item_id: int
+    adjust_qty: int
+
+class ConflictInfo(BaseModel):
+    has_conflict: bool
+    pending_inbounds: int
+    pending_outbounds: int
+    message: str

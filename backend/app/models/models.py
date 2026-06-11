@@ -36,6 +36,25 @@ class PickStatus(str, enum.Enum):
     COMPLETED = "completed"
     CANCELLED = "cancelled"
 
+class CycleCountStatus(str, enum.Enum):
+    DRAFT = "draft"
+    IN_PROGRESS = "in_progress"
+    PAUSED = "paused"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+
+class CycleCountScope(str, enum.Enum):
+    ZONE = "zone"
+    LOCATION = "location"
+    SKU = "sku"
+    FULL = "full"
+
+class CycleCountItemStatus(str, enum.Enum):
+    PENDING = "pending"
+    CHECKED = "checked"
+    DIFF_CONFIRMED = "diff_confirmed"
+    ADJUSTED = "adjusted"
+
 class User(Base):
     __tablename__ = "users"
     id = Column(Integer, primary_key=True, index=True)
@@ -218,4 +237,55 @@ class StockLog(Base):
     created_at = Column(DateTime, server_default=func.now())
     sku = relationship("SKU")
     location = relationship("WarehouseArea")
+    operator = relationship("User")
+
+class CycleCount(Base):
+    __tablename__ = "cycle_counts"
+    id = Column(Integer, primary_key=True, index=True)
+    count_no = Column(String(50), unique=True, nullable=False)
+    count_type = Column(String(20), default="cycle")
+    scope_type = Column(Enum(CycleCountScope), nullable=False)
+    scope_value = Column(String(100))
+    status = Column(Enum(CycleCountStatus), default=CycleCountStatus.DRAFT)
+    total_items = Column(Integer, default=0)
+    checked_items = Column(Integer, default=0)
+    diff_items = Column(Integer, default=0)
+    adjusted_items = Column(Integer, default=0)
+    operator_id = Column(Integer, ForeignKey("users.id"))
+    remark = Column(Text)
+    created_at = Column(DateTime, server_default=func.now())
+    started_at = Column(DateTime)
+    paused_at = Column(DateTime)
+    completed_at = Column(DateTime)
+    operator = relationship("User")
+    items = relationship("CycleCountItem", back_populates="cycle_count", cascade="all, delete-orphan")
+
+class CycleCountItem(Base):
+    __tablename__ = "cycle_count_items"
+    id = Column(Integer, primary_key=True, index=True)
+    count_id = Column(Integer, ForeignKey("cycle_counts.id"), nullable=False)
+    location_id = Column(Integer, ForeignKey("warehouse_areas.id"), nullable=False)
+    sku_id = Column(Integer, ForeignKey("skus.id"), nullable=False)
+    batch_no = Column(String(50), nullable=False)
+    system_qty = Column(Integer, default=0)
+    actual_qty = Column(Integer, default=0)
+    diff_qty = Column(Integer, default=0)
+    check_count = Column(Integer, default=0)
+    status = Column(Enum(CycleCountItemStatus), default=CycleCountItemStatus.PENDING)
+    last_check_at = Column(DateTime)
+    remark = Column(Text)
+    cycle_count = relationship("CycleCount", back_populates="items")
+    location = relationship("WarehouseArea")
+    sku = relationship("SKU")
+    records = relationship("CycleCountRecord", back_populates="item", cascade="all, delete-orphan", order_by="CycleCountRecord.id.desc()")
+
+class CycleCountRecord(Base):
+    __tablename__ = "cycle_count_records"
+    id = Column(Integer, primary_key=True, index=True)
+    item_id = Column(Integer, ForeignKey("cycle_count_items.id"), nullable=False)
+    actual_qty = Column(Integer, default=0)
+    operator_id = Column(Integer, ForeignKey("users.id"))
+    remark = Column(Text)
+    created_at = Column(DateTime, server_default=func.now())
+    item = relationship("CycleCountItem", back_populates="records")
     operator = relationship("User")
